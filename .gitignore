@@ -1,10 +1,29 @@
-# Python-generated files
+# Python
 __pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
+*.py[cod]
+.venv/
+venv/
 
-# Virtual environments
-.venv
+# 环境变量（含真实密钥，禁止入库）
+backend/.env
+.env
+
+# 运行时数据
+backend/storage/
+backend/*.log
+*.log
+
+# 前端
+frontend/node_modules/
+frontend/dist/
+frontend/shots/
+frontend/shot.mjs
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 打包输出
+out/
