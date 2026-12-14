@@ -1,0 +1,43 @@
+<component name="InspectionProjectProfileManager">
+  <profile version="1.0">
+    <option name="myName" value="Project Default" />
+    <inspection_tool class="PyPackageRequirementsInspection" enabled="true" level="WARNING" enabled_by_default="true">
+      <option name="ignoredPackages">
+        <list>
+          <option value="fastapi" />
+          <option value="uvicorn" />
+          <option value="langchain" />
+          <option value="langchain-openai" />
+          <option value="langgraph" />
+          <option value="pydantic" />
+          <option value="python-dotenv" />
+          <option value="duckduckgo-search" />
+          <option value="ddgs" />
+          <option value="langchain-community" />
+          <option value="asyncpg" />
+          <option value="bcrypt" />
+          <option value="flagembedding" />
+          <option value="httpx" />
+          <option value="langchain-deepseek" />
+          <option value="langsmith" />
+          <option value="passlib" />
+          <option value="pgvector" />
+          <option value="playwright" />
+          <option value="prometheus-client" />
+          <option value="pydantic-settings" />
+          <option value="pyjwt" />
+          <option value="ragas" />
+          <option value="sse-starlette" />
+          <option value="tiktoken" />
+        </list>
+      </option>
+    </inspection_tool>
+    <inspection_tool class="PyStubPackagesAdvertiser" enabled="true" level="WARNING" enabled_by_default="true">
+      <option name="ignoredPackages">
+        <list>
+          <option value="pandas" />
+        </list>
+      </option>
+    </inspection_tool>
+  </profile>
+</component>

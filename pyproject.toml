@@ -1,0 +1,43 @@
+[project]
+name = "backend"
+version = "0.1.0"
+description = "智慧停车后端服务"
+readme = "README.md"
+authors = [
+    { name = "JHan", email = "xiaohan@xiaohan.cn" }
+]
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    # ===== 运行时核心（版本已在 Windows 环境下验证可加载）=====
+    "fastapi==0.115.6",
+    "starlette==0.41.3",
+    "uvicorn[standard]==0.54.0",
+    "pydantic==2.10.4",
+    "pydantic-settings==2.7.1",
+    "SQLAlchemy==2.0.36",
+    "PyMySQL==1.2.4",
+    "cryptography==50.0.2",
+    "python-multipart==0.0.34",
+    "pyjwt==2.15.1",
+    # ===== 图像处理 =====
+    "Pillow==13.0.0",
+    "numpy==2.5.5",
+    "opencv-python-headless==4.10.0.84",
+    # ===== 车牌识别（ONNX 推理）=====
+    "onnxruntime==1.32.0",
+    "loguru==0.8.0",
+    "requests==2.34.2",
+    "tqdm==4.70.1",
+    "jwt>=1.4.0",
+]
+
+[project.scripts]
+backend = "backend:main"
+
+[[tool.uv.index]]
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+default = true
+
+[build-system]
+requires = ["uv_build>=0.12.19,<0.13.0"]
+build-backend = "uv_build"
