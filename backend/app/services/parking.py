@@ -97,6 +97,22 @@ def _upsert_vehicle(db: Session, plate_no: str, plate_color: str) -> None:
         db.add(Vehicle(plate_no=plate_no, plate_color=plate_color, visit_count=1))
 
 
+def _archive_exited(db: Session, session: ParkingSession, reason: str = "AUTO") -> None:
+    session.status = STATUS_EXITED
+    if not session.exit_time:
+        session.exit_time = now()
+    if not session.paid_at and session.amount_cents == 0:
+        session.paid_at = now()
+    events.emit(
+        db,
+        type="EXIT",
+        title="车辆离场（自动归档）",
+        message=f"{session.plate_no} {reason}，车位 {session.spot_no} 释放",
+        level="WARN" if reason == "FORCE_FREE" else "INFO",
+        payload={"session_id": session.id, "plate_no": session.plate_no, "spot_no": session.spot_no, "reason": reason},
+    )
+
+
 def entry(
     db: Session,
     *,
@@ -110,7 +126,13 @@ def entry(
     plate = normalize_plate(plate_no)
     existing = active_session(db, plate)
     if existing:
-        raise ConflictError(f"车辆 {plate} 已在场，入场时间 {existing.entry_time:%Y-%m-%d %H:%M}", details={"session": serialize_session(existing)})
+        if existing.status == STATUS_PARKED:
+            raise ConflictError(
+                f"车辆 {plate} 已在场，入场时间 {existing.entry_time:%Y-%m-%d %H:%M}",
+                details={"session": serialize_session(existing)},
+            )
+        _archive_exited(db, existing, reason=f"ENTRY_OVERWRITE_{existing.status}")
+        db.flush()
 
     occupied = db.scalar(
         select(func.count(ParkingSession.id)).where(
@@ -148,22 +170,20 @@ def entry(
 
 
 def quote_exit(db: Session, *, plate_no: str, snapshot: Optional[str] = None, confidence: Optional[float] = None) -> dict:
+    plate = normalize_plate(plate_no)
     session = db.scalar(
         select(ParkingSession)
-        .where(ParkingSession.plate_no == normalize_plate(plate_no), ParkingSession.status.in_([STATUS_PARKED, STATUS_EXITING]))
+        .where(ParkingSession.plate_no == plate, ParkingSession.status.in_([STATUS_PARKED, STATUS_EXITING, STATUS_PAID]))
         .order_by(ParkingSession.entry_time.desc())
         .limit(1)
     )
     if not session:
-        paid = db.scalar(
-            select(ParkingSession)
-            .where(ParkingSession.plate_no == normalize_plate(plate_no), ParkingSession.status.in_([STATUS_PAID, STATUS_EXITED]))
-            .order_by(ParkingSession.entry_time.desc())
-            .limit(1)
-        )
-        if paid:
-            raise ConflictError("该车辆已完成缴费，可直接离场", details={"session": serialize_session(paid)})
         raise NotFoundError("未找到在场记录，请确认车牌或先办理入场")
+
+    if session.status == STATUS_PAID:
+        _archive_exited(db, session, reason="QUOTE_OVERWRITE_PAID")
+        db.flush()
+        raise ConflictError("该车辆已完成缴费，可直接离场", details={"session": serialize_session(session)})
 
     fee: FeeQuote = billing.quote(session.entry_time, now())
     session.status = STATUS_EXITING

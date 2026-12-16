@@ -50,6 +50,7 @@ def recognize_exit(
             "engine": result.engine,
             "images": images,
         },
+        "images": images,
         **quote,
         "order": order,
     }

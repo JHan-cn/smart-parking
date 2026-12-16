@@ -2,7 +2,24 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { ApiError } from '../api/client';
-import { IconBarrier, IconShield } from '../components/Icons';
+import {
+  IconArrowRight,
+  IconBarrier,
+  IconCar,
+  IconMoney,
+  IconScan,
+  IconShield,
+  IconWechat,
+} from '../components/Icons';
+
+const HERO_FEATURES = [
+  { icon: <IconScan size={20} />, label: '车牌识别' },
+  { icon: <IconMoney size={20} />, label: '自动计费' },
+  { icon: <IconWechat size={20} />, label: '扫码支付' },
+  { icon: <IconBarrier size={20} />, label: '道闸抬杆' },
+  { icon: <IconCar size={20} />, label: '车辆放行' },
+  { icon: <IconShield size={20} />, label: '异常留痕' },
+];
 
 export function Login() {
   const { login } = useAuth();
@@ -28,92 +45,97 @@ export function Login() {
 
   return (
     <div className="login-page">
-      <div className="login-hero">
-        <div>
-          <div className="row" style={{ gap: 10, marginBottom: 42 }}>
-            <div className="brand-mark" style={{ background: 'rgba(255,255,255,.16)' }}>
-              <IconBarrier size={20} />
-            </div>
-            <div>
-              <div style={{ fontWeight: 700, fontSize: 15 }}>智慧停车</div>
-              <div style={{ fontSize: 11, opacity: 0.6, letterSpacing: '0.08em' }}>UNATTENDED PARKING</div>
-            </div>
+      <aside className="login-hero">
+        <div className="login-hero-watermark" aria-hidden="true">
+          <IconBarrier size={280} />
+        </div>
+
+        <div className="login-brand">
+          <div className="brand-mark" style={{ background: 'rgba(255,255,255,.16)' }}>
+            <IconBarrier size={20} />
           </div>
-          <h2>
-            无人值守停车收费
-            <br />
-            从识别到抬杆只要 3 秒
-          </h2>
-          <p>
-            摄像头抓拍 → 车牌识别 → 自动计费 → 微信/支付宝扫码 → 道闸抬杆 → 车辆驶离回杆，
-            全流程无人工干预，异常情况自动留痕可追溯。
-          </p>
-          <div className="hero-points">
-            {[
-              'OpenCV + ONNX 车牌识别，支持蓝牌/绿牌/黄牌',
-              '1 元/小时自动计费，规则可配置、可审计',
-              '支付回调幂等入账，抬杆与地感回杆状态机',
-            ].map((text) => (
-              <div className="hero-point" key={text}>
-                <span className="tick">
-                  <IconShield size={11} />
-                </span>
-                {text}
+          <div>
+            <div className="login-brand-name">智慧停车</div>
+            <div className="login-brand-sub">UNATTENDED PARKING</div>
+          </div>
+        </div>
+
+        <div className="login-hero-visual">
+          <div className="login-features">
+            {HERO_FEATURES.map((item) => (
+              <div className="login-feature" key={item.label}>
+                <div className="login-feature-icon">{item.icon}</div>
+                <div className="login-feature-label">{item.label}</div>
               </div>
             ))}
           </div>
         </div>
-        <div style={{ fontSize: 12, opacity: 0.5 }}>Smart Parking Platform · v1.0.0</div>
-      </div>
 
-      <div className="login-form-wrap">
+        <div className="login-copyright">Smart Parking Platform · v1.0.0</div>
+      </aside>
+
+      <main className="login-form-wrap">
         <form className="login-card" onSubmit={submit}>
-          <h3>运营后台登录</h3>
-          <div className="small dim" style={{ marginBottom: 22 }}>
-            使用车场管理员账号进入控制台
-          </div>
-
-          <div className="field" style={{ marginBottom: 14 }}>
-            <label htmlFor="username">账号</label>
-            <input
-              id="username"
-              className="input"
-              value={username}
-              autoComplete="username"
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="请输入账号"
-            />
-          </div>
-          <div className="field" style={{ marginBottom: 18 }}>
-            <label htmlFor="password">密码</label>
-            <input
-              id="password"
-              className="input"
-              type="password"
-              value={password}
-              autoComplete="current-password"
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="请输入密码"
-            />
-          </div>
-
-          {error && (
-            <div className="badge badge-red" style={{ width: '100%', justifyContent: 'center', marginBottom: 14, padding: '8px' }}>
-              {error}
+          <div className="login-card-head">
+            <div className="login-card-brand">
+              <div className="brand-mark">
+                <IconBarrier size={18} />
+              </div>
+              <div>
+                <div className="login-brand-name" style={{ color: 'var(--text)' }}>智慧停车</div>
+                <div className="login-brand-sub" style={{ color: 'var(--muted)' }}>UNATTENDED PARKING</div>
+              </div>
             </div>
-          )}
+            <span className="login-eyebrow">ADMIN CONSOLE</span>
+            <h3>运营后台登录</h3>
+            <div className="login-sub">使用车场管理员账号进入控制台</div>
+          </div>
 
-          <button className="btn btn-primary btn-lg btn-block" type="submit" disabled={loading}>
-            {loading ? <span className="spin">◌</span> : '进入控制台'}
+          <div className="login-fields">
+            <div className="field">
+              <label htmlFor="username">账号</label>
+              <input
+                id="username"
+                className="input"
+                value={username}
+                autoComplete="username"
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="请输入账号"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="password">密码</label>
+              <input
+                id="password"
+                className="input"
+                type="password"
+                value={password}
+                autoComplete="current-password"
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="请输入密码"
+              />
+            </div>
+          </div>
+
+          {error && <div className="login-error">{error}</div>}
+
+          <button className="btn btn-primary login-submit" type="submit" disabled={loading}>
+            {loading ? (
+              <span className="spin">◌</span>
+            ) : (
+              <>
+                进入控制台
+                <IconArrowRight size={16} />
+              </>
+            )}
           </button>
 
           <div className="login-hint">
-            演示账号：<span className="mono">admin</span> / <span className="mono">Admin@12345</span>
-            <br />
-            账号信息可在后端 <span className="mono">.env</span> 中修改，令牌仅存于 httpOnly Cookie。
+            演示账号 <span className="mono">admin</span> / <span className="mono">Admin@12345</span>
+            ，可在后端 <span className="mono">.env</span> 中修改；登录令牌仅存于 httpOnly Cookie。
           </div>
         </form>
-      </div>
+      </main>
     </div>
   );
 }
