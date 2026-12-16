@@ -10,6 +10,16 @@ ALLOWED_TYPES = {"image/jpeg", "image/jpg", "image/png", "image/bmp", "image/web
 
 
 def read_upload_sync(file: UploadFile) -> bytes:
+    """读取并校验上传图片，返回原始字节。
+
+    校验顺序（任一不满足抛 ValidationError，返回 400）：
+    1) Content-Type 必须在白名单内（空 Content-Type 放行，交给解码器判断）；
+    2) 内容不能为空；
+    3) 体积不超过 8MB（多读 1 字节即可判断是否超限，避免把大文件全读进内存）。
+
+    被 /entry/recognize、/exit/recognize、/vision/analyze 三个上传接口共用，
+    保证三处的类型与体积限制完全一致。
+    """
     content_type = (file.content_type or "").lower()
     if content_type and content_type not in ALLOWED_TYPES:
         raise ValidationError(f"不支持的图片类型: {content_type}")

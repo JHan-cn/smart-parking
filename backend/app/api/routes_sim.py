@@ -1,4 +1,15 @@
-"""模拟终端：合成抓拍 → 走完整识别链路，便于无硬件环境下演示与联调。"""
+"""模拟终端：合成抓拍 → 走完整识别链路，便于无硬件环境下演示与联调。
+
+路由总览（前缀 /api/sim，均需运营人员登录态）：
+- GET  /plates   返回演示用预设车牌列表
+- POST /capture  合成一张抓拍图并识别，返回识别结果与原图/标注图，不落库
+- POST /entry    模拟车辆入场：合成抓拍 → 识别 → 建档，可指定已停车时长
+- POST /exit     模拟车辆出场：识别 → 计费 → 出单，可选自动支付并抬杆
+- POST /cycle    一键全流程：入场 → 出口识别 → 计费 → 支付 → 出口抬杆
+
+与真实终端接口（/entry、/exit）的差别在于「图片从哪来」：
+这里由 camera.render 按车牌号程序化合成，无需相机与真实车牌图片。
+"""
 from __future__ import annotations
 
 import logging
@@ -25,10 +36,21 @@ _PLATE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"
 
 
 def _random_plate() -> str:
+    """随机生成一个「粤B」开头的演示车牌（后 5 位从排除易混字符的字符集取）。"""
     return "粤B" + "".join(random.choice(_PLATE_CHARS) for _ in range(5))
 
 
 def _capture(plate_no: str, plate_color: str, angle: str = "rear", seed: Optional[int] = None) -> dict:
+    """合成抓拍图 → 跑真实识别 → 落盘快照，返回 {frame, images, recognition}。
+
+    参数：
+    - plate_no：要画在车牌上的号码；plate_color：车牌底色（BLUE/GREEN/YELLOW 等）；
+    - angle：视角（rear 为出口后拍），seed 固定后可复现同一张图，便于调试。
+
+    返回的 recognition 与真实相机链路的识别结果同构，
+    因此后续 parking.entry / quote_exit 可以直接复用，无需区分来源。
+    异常：RecognitionError（合成图仍识别失败，通常说明画牌参数异常）。
+    """
     frame = camera.render(plate_no, plate_color=plate_color, angle=angle, seed=seed)
     try:
         result = vision.analyze(frame)
@@ -50,11 +72,22 @@ def _capture(plate_no: str, plate_color: str, angle: str = "rear", seed: Optiona
 
 @router.get("/plates")
 def demo_plates(operator: Operator = Depends(get_current_operator)) -> dict:
+    """GET /api/sim/plates —— 返回演示预设车牌（需登录）。
+
+    前端在仿真面板里把这些车牌做成快捷选择按钮，点击即可带入抓拍参数。
+    """
     return {"plates": DEMO_PLATES}
 
 
 @router.post("/capture")
 def capture(payload: SimEntryRequest, operator: Operator = Depends(get_current_operator)) -> dict:
+    """POST /api/sim/capture —— 合成抓拍 + 识别（需登录，不写数据库）。
+
+    入参：plate_no 为空则随机生成；plate_color 车牌底色；seed 可复现同一张图。
+    流程：标准化车牌（normalize_plate 统一中文格式）→ 合成图 → 识别 → 返回结果。
+    返回 plate_no（期望号码）、recognition（实际识别结果）、images（图片地址）、
+    match（识别是否与期望一致，用于评估识别准确率）。
+    """
     plate = parking.normalize_plate(payload.plate_no) if payload.plate_no else _random_plate()
     shot = _capture(plate, payload.plate_color, angle="rear", seed=payload.seed)
     return {
@@ -71,8 +104,18 @@ def sim_entry(
     db: Session = Depends(get_db),
     operator: Operator = Depends(get_current_operator),
 ) -> dict:
+    """POST /api/sim/entry —— 模拟车辆入场（需登录，写数据库）。
+
+    入参：plate_no 可为空（随机生成）、plate_color、park_minutes（
+    表示「已停车多少分钟」，用于伪造入场时间以便后续计费演示）、seed。
+
+    流程：合成抓拍 → 识别 → 以识别结果为准调用 parking.entry 建档
+    （source=SIMULATOR，入场时间 = 当前时间 - park_minutes）→ 提交事务。
+    返回：recognition、images、会话/车辆信息、GATE-IN 闸机状态。
+    """
     plate = parking.normalize_plate(payload.plate_no) if payload.plate_no else _random_plate()
     shot = _capture(plate, payload.plate_color, angle="rear", seed=payload.seed)
+    # 用 park_minutes 回拨入场时间，使出场时能算出可观的停车费
     entry_time = now() - timedelta(minutes=payload.park_minutes) if payload.park_minutes else now()
     data = parking.entry(
         db,
@@ -98,8 +141,20 @@ def sim_exit(
     db: Session = Depends(get_db),
     operator: Operator = Depends(get_current_operator),
 ) -> dict:
+    """POST /api/sim/exit —— 模拟车辆出场（需登录，写数据库）。
+
+    入参：plate_no 指定车牌；channel 支付渠道（默认 WECHAT）；auto_pay 是否自动支付。
+
+    选车逻辑：指定车牌时取该车在场会话；否则回退到「最近一辆 PARKED/EXITING」的会话，
+    这样演示时无需记忆车牌。
+    流程：合成出口抓拍 → 识别 → quote_exit 计费（会推进状态到 EXITING）
+    → 可支付时创建订单；auto_pay=True 时立刻 mark_paid 并返回已抬杆的 GATE-OUT。
+    返回：recognition、images、会话与费用、order（可能为 None）、gate。
+    异常：NotFoundError（没有在场车辆）。
+    """
     session = parking.active_session(db, payload.plate_no) if payload.plate_no else None
     if not session:
+        # 未指定车牌（或该车不在场）时，退化为「取最近入场的一辆在场车」
         parked = (
             db.query(ParkingSession)
             .filter(ParkingSession.status.in_([parking.STATUS_PARKED, parking.STATUS_EXITING]))
@@ -134,11 +189,21 @@ def sim_cycle(
     db: Session = Depends(get_db),
     operator: Operator = Depends(get_current_operator),
 ) -> dict:
-    """一键全流程：入场 → 识别 → 计费 → 支付 → 抬杆。回杆由前端「车辆驶离」或超时兜底触发。"""
+    """POST /api/sim/cycle —— 一键全流程演示（需登录，写数据库）。
+
+    一键全流程：入场 → 识别 → 计费 → 支付 → 抬杆。回杆由前端「车辆驶离」或超时兜底触发。
+
+    入参：plate_no 为空则随机、plate_color、park_minutes（默认 125 分钟，
+    保证能产生费用）、channel 支付渠道。
+    流程分四段并逐段写入 steps（ENTRY / EXIT_RECOGNIZE / BILLING /
+    PAYMENT_ORDER / PAYMENT_SUCCESS），每段带中文说明，供前端做时间轴动画。
+    返回：plate_no、steps、入场/出场图片、会话、费用、order、GATE-OUT 闸机状态。
+    """
     plate = payload.plate_no or _random_plate()
     steps: list[dict] = []
 
     entry_shot = _capture(plate, payload.plate_color, angle="rear")
+    # 用 park_minutes 回拨入场时间，保证计费金额非零
     entry_time = now() - timedelta(minutes=payload.park_minutes)
     entry_data = parking.entry(
         db,

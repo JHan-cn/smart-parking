@@ -1,6 +1,12 @@
 """模拟抓拍摄像头：用 OpenCV/PIL 合成「车辆 + 车牌」场景图，供无人值守终端演示。
 
 真实部署时把 render() 换成 RTSP/RTMP 抽帧即可，后续链路完全一致。
+
+合成内容（从底到顶）：沥青路面（渐变 + 噪点 + 车道线）→ 车体与车窗 → 尾灯/保险杠
+→ 车牌（按底色渲染）→ 全局透视扰动 → 高斯模糊 → 暗角。
+
+这样做的目的：让演示不依赖任何真实图片素材，且车牌内容、颜色、拍摄角度都可控，
+便于在无相机、无网络的环境下完整跑通「抓拍 → 识别 → 计费」链路。
 """
 from __future__ import annotations
 
@@ -29,6 +35,12 @@ PLATE_COLORS = {
 
 
 def _load_font(size: int):
+    """按候选路径顺序找一个可用字体并返回指定字号的字体对象。
+
+    跨平台兼容：Windows 优先黑体/微软雅黑，Linux 用文泉驿/AR PL，macOS 用苹方；
+    全部不可用（或字体文件损坏）时退化为 PIL 内置默认字体 ——
+    能保证程序不崩，但中文会渲染成方块，因此只在极端环境下才走到这一步。
+    """
     for path in _FONT_CANDIDATES:
         if Path(path).exists():
             try:
@@ -39,6 +51,17 @@ def _load_font(size: int):
 
 
 def _render_plate(plate_no: str, color: str = "BLUE", width: int = 440) -> np.ndarray:
+    """按国内车牌样式渲染一张车牌图（BGR ndarray，默认 440×140）。
+
+    参数：
+    - plate_no：车牌字符串（不做校验，调用方保证合法性）；
+    - color：底色，取 PLATE_COLORS 中的键（BLUE/GREEN/YELLOW/WHITE）；
+    - width：输出宽度，高度固定 140，保持 440:140 的标准比例。
+
+    版式还原：前两位（省份简称 + 城市字母）用大字号，中间画分隔圆点，
+    后段（字母数字）字号略小 —— 这与真实车牌一致，也让模板 OCR 更容易切分字符。
+    前景色按底色取反（黄/白牌用深色字，其余用白字），保证对比度足够。
+    """
     height = 140
     bg = PLATE_COLORS.get(color, PLATE_COLORS["BLUE"])
     img = Image.new("RGB", (width, height), bg)
@@ -68,7 +91,13 @@ def _render_plate(plate_no: str, color: str = "BLUE", width: int = 440) -> np.nd
 
 
 def _rounded_rect(img: np.ndarray, p1, p2, color, radius: int = 18, thickness: int = -1) -> None:
-    """用矩形 + 四角圆近似圆角矩形。"""
+    """用矩形 + 四角圆近似圆角矩形。
+
+    实现方式：两个交叉的实心/描边矩形铺出直边部分，四个圆补齐圆角。
+    OpenCV 没有原生圆角矩形，这种拼法比逐个像素处理高效得多，
+    用于把车体画得柔和一些（纯直角矩形看起来像色块，不像车）。
+    thickness=-1 表示填充，否则按线宽描边。
+    """
     x1, y1 = p1
     x2, y2 = p2
     cv2.rectangle(img, (x1 + radius, y1), (x2 - radius, y2), color, thickness)
@@ -80,7 +109,24 @@ def _rounded_rect(img: np.ndarray, p1, p2, color, radius: int = 18, thickness: i
 
 
 def render(plate_no: str, *, plate_color: str = "BLUE", angle: str = "rear", seed: Optional[int] = None) -> np.ndarray:
-    """合成一张 1280x720 的抓拍图，模拟枪机视角的车尾/车头车牌。"""
+    """合成一张 1280x720 的抓拍图，模拟枪机视角的车尾/车头车牌。
+
+    参数：
+    - plate_no：要绘制的车牌内容；
+    - plate_color：车牌底色（决定前景字色）；
+    - angle：rear（车尾）/ 其他（车头），影响透视扰动的强度（车头视角畸变更大）；
+    - seed：随机种子。传固定值可复现同一张图，便于调试与回归测试；
+      不传则每次车身颜色、位置、透视都略有不同，模拟真实抓拍差异。
+
+    合成步骤：
+    1) 路面：深灰底 + 纵向亮度渐变 + 高斯噪点 + 一条车道线；
+    2) 车体：圆角矩形车身 + 深色车窗 + 两个尾灯 + 保险杠；
+    3) 车牌：调用 _render_plate 渲染后缩放贴到车尾，并加一圈深色边框；
+    4) 透视：对整图做小幅四点透视变换，模拟相机安装角度带来的轻微倾斜；
+    5) 后处理：3×3 高斯模糊（模拟对焦/压缩损失）+ 椭圆暗角（模拟镜头渐晕）。
+
+    返回 BGR 图像（OpenCV 原生顺序），可直接交给 vision.analyze 识别。
+    """
     rng = random.Random(seed)
     w, h = 1280, 720
     # 沥青路面：渐变 + 噪点 + 车道线
@@ -146,6 +192,13 @@ def render(plate_no: str, *, plate_color: str = "BLUE", angle: str = "rear", see
 
 
 def render_bytes(plate_no: str, *, plate_color: str = "BLUE", angle: str = "rear", seed: Optional[int] = None) -> bytes:
+    """render 的字节版：直接返回 JPEG 数据，省去调用方自行编码。
+
+    用途：仿真接口需要把合成图当作「上传的抓拍文件」走完整识别链路，
+    因此必须拿到与真实上传一致的字节流（而不是 ndarray）。
+    质量固定 90：演示用图需要足够清晰以便识别，同时体积可控。
+    编码失败抛 RuntimeError（正常不会发生，属防御性处理）。
+    """
     frame = render(plate_no, plate_color=plate_color, angle=angle, seed=seed)
     ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
     if not ok:

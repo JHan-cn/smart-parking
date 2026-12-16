@@ -176,11 +176,24 @@ app.include_router(ws_router)
 
 @app.get("/api/health", tags=["system"])
 def health() -> dict:
+    """GET /api/health —— 存活探针（liveness）。
+
+    只要进程能响应就返回 200，不检查任何外部依赖，
+    用于容器/负载均衡判断「是否需要重启」。
+    返回 status、当前环境标识与服务器时间。
+    """
     return {"status": "ok", "env": settings.app_env, "time": time.strftime("%Y-%m-%dT%H:%M:%S")}
 
 
 @app.get("/api/ready", tags=["system"])
 def ready() -> JSONResponse:
+    """GET /api/ready —— 就绪探针（readiness）。
+
+    与 health 的区别：这里会实际执行 SELECT 1 验证数据库可用。
+    数据库正常返回 200 + {"ready": true}；异常返回 503 +
+    {"ready": false, "checks": {"database": false, "database_error": ...}}，
+    让编排系统在依赖未就绪时暂不把流量打进来。
+    """
     checks = {"database": False}
     try:
         with engine.connect() as conn:

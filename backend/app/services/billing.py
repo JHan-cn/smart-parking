@@ -2,6 +2,15 @@
 
 规则全部来自配置（HOURLY_RATE_CENTS / BILLING_UNIT_MINUTES / FREE_MINUTES / DAILY_CAP_CENTS），
 便于不同车场按公示价格调整，无需改代码。
+
+计费公式（金额一律用「分」为单位做整数运算，避免浮点误差）：
+1) 停车时长 = ceil((出场时间 - 入场时间) / 60秒)，且至少 1 分钟；
+2) 计费时长 = max(0, 停车时长 - 免费时长)；
+3) 计费单位数 = ceil(计费时长 / 计费单位分钟)，计费时长为 0 则单位数为 0；
+4) 应收金额 = 单位数 × 单价；
+5) 日封顶：金额超过「跨天数 × 单日封顶」时按封顶值收取。
+
+本模块纯函数化、不依赖数据库与 Session，便于单元测试与在任意上下文复用。
 """
 from __future__ import annotations
 
@@ -14,6 +23,12 @@ from app.core.config import settings
 
 
 def format_duration(minutes: int) -> str:
+    """把分钟数格式化成中文可读时长，如 1450 → "1天0小时10分"。
+
+    - 负数按 0 处理，避免异常输入产生 "-3分" 这类文案；
+    - 天/小时为 0 时自动省略该段，但「分」始终保留，
+      保证结果永不为空字符串（前端可直接展示）。
+    """
     minutes = max(0, int(minutes))
     days, rest = divmod(minutes, 1440)
     hours, mins = divmod(rest, 60)
@@ -28,6 +43,18 @@ def format_duration(minutes: int) -> str:
 
 @dataclass
 class FeeQuote:
+    """一次计费试算的完整结果（值对象，不落库）。
+
+    字段含义：
+    - entry_time / exit_time：本次计费的起止时间；
+    - duration_minutes：实际停车分钟数（已做至少 1 分钟的下限处理）；
+    - billable_minutes：扣除免费时长后的计费分钟数；
+    - billed_units / unit_minutes / unit_price_cents：计费单位数、单位时长、单价；
+    - amount_cents：应收金额（分）；
+    - free_minutes：生效的免费时长；
+    - cap_applied：是否触发了日封顶；
+    - breakdown：中文计费明细行，供前端/小票逐条展示。
+    """
     entry_time: datetime
     exit_time: datetime
     duration_minutes: int
@@ -41,6 +68,11 @@ class FeeQuote:
     breakdown: List[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
+        """转成可直接 JSON 序列化的字典（时间转 ISO 字符串、金额附元单位）。
+
+        在 amount_cents 之外额外给出 amount_yuan（保留两位小数），
+        让前端无需自己处理「分→元」换算；duration_text 同理给出中文时长。
+        """
         return {
             "entry_time": self.entry_time.isoformat(timespec="seconds"),
             "exit_time": self.exit_time.isoformat(timespec="seconds"),
@@ -59,6 +91,19 @@ class FeeQuote:
 
 
 def quote(entry_time: datetime, exit_time: Optional[datetime] = None) -> FeeQuote:
+    """按配置费率试算一次停车费用，返回 FeeQuote。
+
+    参数：
+    - entry_time：入场时间（必填）；
+    - exit_time：出场时间，缺省取当前时间；早于入场时间时钳制为入场时间
+      （防止时钟漂移/补录错误导致负时长）。
+
+    流程：算时长 → 扣免费时长 → 向上取整单位数 → 乘以单价 → 应用日封顶
+    → 组装中文明细 breakdown。
+
+    边界：停车时长为 0（进出同一秒）仍按 1 分钟计算，对应「不足一个计费单位按一个单位计」；
+    免费时长覆盖全部停车时间时单位数为 0、金额为 0。
+    """
     exit_time = exit_time or datetime.now()
     if exit_time < entry_time:
         exit_time = entry_time

@@ -1,4 +1,9 @@
-"""图像处理实验台：上传图片 → 输出各阶段中间图与候选车牌，教学/调参用。"""
+"""图像处理实验台：上传图片 → 输出各阶段中间图与候选车牌，教学/调参用。
+
+路由总览（前缀 /api/vision，均需运营人员登录态）：
+- GET  /steps    返回识别流水线的步骤元数据（key/标题/说明），供前端渲染步骤条
+- POST /analyze  上传图片，跑带调试输出的完整识别链路，返回候选车牌与各阶段中间图
+"""
 from __future__ import annotations
 
 import logging
@@ -28,6 +33,12 @@ STEP_LABELS = [
 
 @router.get("/steps")
 def step_meta() -> dict:
+    """GET /api/vision/steps —— 返回识别流水线步骤元数据（需登录）。
+
+    数据源为模块级 STEP_LABELS，每项是 (key, 标题, 说明) 三元组：
+    原始抓拍 → 灰度化 → Sobel 边缘 → 形态学闭运算 → 轮廓筛选 → 识别标注。
+    前端用它在实验台左侧渲染步骤列表，并与 /analyze 返回的 url 对应展示。
+    """
     return {"steps": [{"key": k, "title": t, "desc": d} for k, t, d in STEP_LABELS]}
 
 
@@ -37,6 +48,18 @@ def analyze(
     db: Session = Depends(get_db),
     operator: Operator = Depends(get_current_operator),
 ) -> dict:
+    """POST /api/vision/analyze —— 图片识别实验（需登录）。
+
+    multipart 入参：image 必填，为待分析图片。
+
+    流程：读图 → 解码 → vision.analyze(debug=True) 额外产出各阶段中间图
+    → 落盘快照 → 组装 steps（元数据 + 对应图片 url）。
+
+    返回：最终车牌号/置信度/颜色/包围框/引擎、全部候选车牌 candidates、
+    images（原图与标注图）、steps（六步中间图地址）。
+    与入场/出口接口的区别：此接口不写数据库、不建停车会话，纯离线实验。
+    异常：RecognitionError（图片无法解码或未识别到车牌）。
+    """
     data = read_upload_sync(image)
     img = vision.decode_image(data)
     try:
